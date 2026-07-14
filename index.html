@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Campo Minado Mobile</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #121212;
+            color: #ffffff;
+            margin: 0;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+        }
+        h1 {
+            margin: 5px 0;
+            font-size: 1.5rem;
+        }
+        #hud {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            max-width: 340px;
+            margin-bottom: 10px;
+            background: #1e1e1e;
+            padding: 10px;
+            border-radius: 8px;
+            font-weight: bold;
+        }
+        #controls {
+            display: flex;
+            gap: 10px;
+            width: 100%;
+            max-width: 340px;
+            margin-bottom: 15px;
+        }
+        button {
+            flex: 1;
+            padding: 12px;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            font-size: 1rem;
+            cursor: pointer;
+            background-color: #333;
+            color: white;
+            transition: background 0.2s;
+        }
+        button:active {
+            transform: scale(0.98);
+        }
+        #btn-mode {
+            background-color: #007bff;
+        }
+        #btn-mode.flag-mode {
+            background-color: #dc3545;
+        }
+        #grid-container {
+            background: #1e1e1e;
+            padding: 8px;
+            border-radius: 12px;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.3);
+        }
+        #grid {
+            display: grid;
+            gap: 4px;
+        }
+        .cell {
+            width: 38px;
+            height: 38px;
+            background-color: #444;
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 1.1rem;
+            cursor: pointer;
+            transition: background 0.1s;
+        }
+        .cell:active {
+            background-color: #555;
+        }
+        .cell.revealed {
+            background-color: #2a2a2a;
+            cursor: default;
+        }
+        .cell.mine {
+            background-color: #d9534f;
+        }
+        .cell.flagged {
+            background-color: #f0ad4e;
+        }
+        /* Cores dos números de minas ao redor */
+        .n-1 { color: #3b82f6; }
+        .n-2 { color: #10b981; }
+        .n-3 { color: #ef4444; }
+        .n-4 { color: #8b5cf6; }
+        .n-5 { color: #f59e0b; }
+        .n-6 { color: #06b6d4; }
+        .n-7 { color: #ec4899; }
+        .n-8 { color: #ffffff; }
+    </style>
+</head>
+<body>
+
+    <h1>Campo Minado</h1>
+
+    <div id="hud">
+        <span>🚩 <span id="mine-count">10</span></span>
+        <span id="btn-reset" style="cursor:pointer;">😀</span>
+        <span>⏱️ <span id="timer">000</span></span>
+    </div>
+
+    <div id="controls">
+        <button id="btn-mode">🔍 Revelar</button>
+        <button id="btn-restart">Reiniciar</button>
+    </div>
+
+    <div id="grid-container">
+        <div id="grid"></div>
+    </div>
+
+    <script>
+        const ROWS = 8;
+        const COLS = 8;
+        const MINES = 10;
+
+        let grid = [];
+        let isGameOver = false;
+        let isFlagMode = false;
+        let timerInterval = null;
+        let timeElapsed = 0;
+        let firstClick = true;
+
+        const gridElement = document.getElementById('grid');
+        const btnMode = document.getElementById('btn-mode');
+        const btnRestart = document.getElementById('btn-restart');
+        const btnResetFace = document.getElementById('btn-reset');
+        const mineCountText = document.getElementById('mine-count');
+        const timerText = document.getElementById('timer');
+
+        // Alternar modo de toque (Revelar vs Marcar Bandeira)
+        btnMode.addEventListener('click', () => {
+            isFlagMode = !isFlagMode;
+            if (isFlagMode) {
+                btnMode.textContent = "🚩 Marcar";
+                btnMode.classList.add('flag-mode');
+            } else {
+                btnMode.textContent = "🔍 Revelar";
+                btnMode.classList.remove('flag-mode');
+            }
+        });
+
+        btnRestart.addEventListener('click', initGame);
+        btnResetFace.addEventListener('click', initGame);
+
+        function initGame() {
+            gridElement.innerHTML = '';
+            gridElement.style.gridTemplateColumns = `repeat(${COLS}, 1fr)`;
+            grid = [];
+            isGameOver = false;
+            firstClick = true;
+            timeElapsed = 0;
+            timerText.textContent = "000";
+            mineCountText.textContent = MINES;
+            btnResetFace.textContent = "😀";
+            clearInterval(timerInterval);
+            timerInterval = null;
+
+            // Criar matriz lógica e elementos visuais
+            for (let r = 0; r < ROWS; r++) {
+                grid[r] = [];
+                for (let c = 0; c < COLS; c++) {
+                    const cellEl = document.createElement('div');
+                    cellEl.classList.add('cell');
+                    cellEl.dataset.row = r;
+                    cellEl.dataset.col = c;
+                    
+                    // Evento de clique para celular (Toque rápido)
+                    cellEl.addEventListener('click', () => handleCellClick(r, c));
+                    
+                    gridElement.appendChild(cellEl);
+                    grid[r][c] = {
+                        row: r,
+                        col: c,
+                        isMine: false,
+                        isRevealed: false,
+                        isFlagged: false,
+                        neighborMines: 0,
+                        element: cellEl
+                    };
+                }
+            }
+        }
+
+        function startTimer() {
+            timerInterval = setInterval(() => {
+                timeElapsed++;
+                timerText.textContent = String(timeElapsed).padStart(3, '0');
+            }, 1000);
+        }
+
+        function placeMines(firstRow, firstCol) {
+            let placed = 0;
+            while (placed < MINES) {
+                let r = Math.floor(Math.random() * ROWS);
+                let c = Math.floor(Math.random() * COLS);
+
+                // Evita colocar mina onde o jogador clicou primeiro e onde já tem mina
+                if (!grid[r][c].isMine && (r !== firstRow || c !== firstCol)) {
+                    grid[r][c].isMine = true;
+                    placed++;
+                }
+            }
+
+            // Calcular números vizinhos
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    if (!grid[r][c].isMine) {
+                        let count = 0;
+                        for (let dr = -1; dr <= 1; dr++) {
+                            for (let dc = -1; dc <= 1; dc++) {
+                                let nr = r + dr;
+                                let nc = c + dc;
+                                if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) {
+                                    if (grid[nr][nc].isMine) count++;
+                                }
+                            }
+                        }
+                        grid[r][c].neighborMines = count;
+                    }
+                }
+            }
+        }
+
+        function handleCellClick(r, c) {
+            if (isGameOver) return;
+            let cell = grid[r][c];
+            if (cell.isRevealed) return;
+
+            if (isFlagMode) {
+                // Modo Bandeira
+                cell.isFlagged = !cell.isFlagged;
+                if (cell.isFlagged) {
+                    cell.element.classList.add('flagged');
+                    cell.element.textContent = "🚩";
+                } else {
+                    cell.element.classList.remove('flagged');
+                    cell.element.textContent = "";
+                }
+                updateFlagCount();
+            } else {
+                // Modo Revelar
+                if (cell.isFlagged) return; // Não revela célula com bandeira
+
+                if (firstClick) {
+                    firstClick = false;
+                    placeMines(r, c);
+                    startTimer();
+                }
+
+                if (cell.isMine) {
+                    gameOver(false);
+                } else {
+                    revealCell(r, c);
+                    checkWin();
+                }
+            }
+        }
+
+        function revealCell(r, c) {
+            let cell = grid[r][c];
+            if (cell.isRevealed || cell.isFlagged) return;
+
+            cell.isRevealed = true;
+            cell.element.classList.add('revealed');
+
+            if (cell.neighborMines > 0) {
+                cell.element.textContent = cell.neighborMines;
+                cell.element.classList.add(`n-${cell.neighborMines}`);
+            } else {
+                // Revelar vizinhos recursivamente se for vazio (0 minas ao redor)
+                for (let dr = -1; dr <= 1; dr++) {
+                    for (let dc = -1; dc <= 1; dc++) {
+                        let nr = r + dr;
+                        let nc = c + dc;
+                        if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) {
+                            revealCell(nr, nc);
+                        }
+                    }
+                }
+            }
+        }
+
+        function updateFlagCount() {
+            let flaggedCount = 0;
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    if (grid[r][c].isFlagged) flaggedCount++;
+                }
+            }
+            mineCountText.textContent = Math.max(0, MINES - flaggedCount);
+        }
+
+        function checkWin() {
+            let win = true;
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    if (!grid[r][c].isMine && !grid[r][c].isRevealed) {
+                        win = false;
+                    }
+                }
+            }
+            if (win) gameOver(true);
+        }
+
+        function gameOver(won) {
+            isGameOver = true;
+            clearInterval(timerInterval);
+            
+            // Mostrar todas as minas
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    if (grid[r][c].isMine) {
+                        grid[r][c].element.classList.add('mine');
+                        grid[r][c].element.textContent = "💣";
+                    }
+                }
+            }
+
+            if (won) {
+                btnResetFace.textContent = "😎";
+                alert("Parabéns! Você venceu!");
+            } else {
+                btnResetFace.textContent = "😵";
+                alert("BUM! Você pisou em uma mina.");
+            }
+        }
+
+        // Iniciar jogo ao carregar
+        initGame();
+    </script>
+</body>
+</html>
